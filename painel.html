@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Painel · Menu da Semana</title>
+<link rel="icon" href="assets/icone.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/pagina.css">
+<style>
+main{max-width:920px}
+h1{font-size:36px}
+h2{font-size:26px;margin:36px 0 12px}
+.barra{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+.cartao{text-align:left;padding:24px;margin-bottom:16px;border-radius:24px}
+.cab{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;justify-content:space-between}
+.nome{font-weight:800;font-size:20px}
+.meta{color:#7A6555;font-size:15px}
+.selo{display:inline-block;width:auto;height:auto;margin:0;padding:4px 12px;border-radius:999px;font-size:14px;font-weight:800}
+.s-gerando{background:#E8E2DA;color:#5A4636}
+.s-aguardando_revisao{background:#FFE3A3;color:#5A3A00}
+.s-erro{background:#FBD5CF;color:#8A1F10}
+.s-aprovado{background:#D7EED9;color:#1D5B26}
+.s-enviado{background:#E3E8F5;color:#2E3E6B}
+.aviso{margin:12px 0 0}
+.erro{background:#FBD5CF;color:#8A1F10;white-space:pre-wrap}
+textarea{width:100%;box-sizing:border-box;min-height:260px;margin-top:12px;padding:14px;border:2px solid #F2E3C2;border-radius:14px;background:#FFF9EC;font:15px/1.5 Nunito,system-ui,sans-serif;color:#2B1D16}
+.botoes{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+button,.botao{font:800 15px Nunito,system-ui,sans-serif;border:0;border-radius:999px;padding:10px 18px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;background:#FFF4D6;color:#2B1D16}
+button:hover,.botao:hover{filter:brightness(0.95)}
+button.principal{background:#C8321F;color:#FFF}
+button:disabled{opacity:.5;cursor:default}
+.familia{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:1px solid #F2E3C2}
+.familia:first-child{border-top:0}
+form{display:flex;flex-direction:column;gap:12px;max-width:360px;margin:0 auto}
+input{font:16px Nunito,system-ui,sans-serif;padding:12px 14px;border:2px solid #F2E3C2;border-radius:14px;background:#FFF9EC}
+.chave{display:flex;align-items:center;gap:8px;font-weight:700}
+#msg{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#2B1D16;color:#FFF;padding:12px 20px;border-radius:999px;font-weight:700;display:none}
+.vazio{color:#7A6555}
+</style>
+</head>
+<body>
+<a class="topo" href="./"><img src="assets/icone.svg" alt="">Menu da Semana</a>
+<main>
+  <section id="tela-login" hidden>
+    <div class="cartao" style="text-align:center">
+      <h1>Painel</h1>
+      <p class="lead">Entre com o e-mail e a senha do administrador.</p>
+      <form id="form-login">
+        <input id="email" type="email" placeholder="E-mail" autocomplete="username" required>
+        <input id="senha" type="password" placeholder="Senha" autocomplete="current-password" required>
+        <button class="principal" type="submit">Entrar</button>
+      </form>
+    </div>
+  </section>
+
+  <section id="tela-painel" hidden>
+    <div class="barra">
+      <h1>Cardápios</h1>
+      <div class="botoes" style="margin:0">
+        <label class="chave"><input type="checkbox" id="modo-revisao"> Modo revisão</label>
+        <button id="atualizar">Atualizar</button>
+        <button id="sair">Sair</button>
+      </div>
+    </div>
+    <h2>Para revisar</h2>
+    <div id="lista-revisar"></div>
+    <h2>Aprovados: enviar pelo WhatsApp</h2>
+    <div id="lista-aprovados"></div>
+    <h2>Famílias ativas</h2>
+    <div class="cartao" id="lista-familias"></div>
+    <h2>Enviados</h2>
+    <div id="lista-enviados"></div>
+  </section>
+</main>
+<div id="msg" role="status"></div>
+
+<script type="module">
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const API = "https://jaluevoaxibixxsnpbiy.supabase.co/functions/v1/painel";
+const DIAS = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+const NOME_STATUS = {
+  gerando: "Gerando…", aguardando_revisao: "Para revisar", erro: "Conferir", aprovado: "Aprovado",
+  enviado: "Enviado", gerado: "Gerado", aviso_enviado: "Aviso enviado",
+};
+
+const conf = await fetch(API).then((r) => r.json());
+const supabase = createClient(conf.url, conf.chavePublica);
+let dados = null;
+let espera = null;
+
+const $ = (id) => document.getElementById(id);
+const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const dataBr = (d) => d ? new Date(d + (d.length === 10 ? "T12:00:00" : "")).toLocaleDateString("pt-BR") : "";
+
+function aviso(texto) {
+  const m = $("msg");
+  m.textContent = texto;
+  m.style.display = "block";
+  clearTimeout(m._t);
+  m._t = setTimeout(() => (m.style.display = "none"), 3500);
+}
+
+async function chamar(acao, extra = {}) {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) return mostrarLogin();
+  const r = await fetch(API, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+    body: JSON.stringify({ acao, ...extra }),
+  });
+  const corpo = await r.json().catch(() => ({}));
+  if (r.status === 401) { await supabase.auth.signOut(); mostrarLogin(); throw new Error(corpo.erro); }
+  if (!r.ok) throw new Error(corpo.erro || `Erro ${r.status}`);
+  return corpo;
+}
+
+function mostrarLogin() {
+  $("tela-painel").hidden = true;
+  $("tela-login").hidden = false;
+}
+
+async function carregar() {
+  try {
+    dados = await chamar("listar");
+  } catch (e) {
+    aviso(e.message);
+    return;
+  }
+  if (!dados) return;
+  $("tela-login").hidden = true;
+  $("tela-painel").hidden = false;
+  $("modo-revisao").checked = dados.modo_revisao;
+
+  const grupo = (lista) => lista.length ? lista.map(cartaoCardapio).join("") : '<p class="vazio">Nada por aqui.</p>';
+  const cs = dados.cardapios;
+  $("lista-revisar").innerHTML = grupo(cs.filter((c) => ["gerando", "aguardando_revisao", "erro"].includes(c.status)));
+  $("lista-aprovados").innerHTML = grupo(cs.filter((c) => c.status === "aprovado"));
+  $("lista-enviados").innerHTML = grupo(cs.filter((c) => c.status === "enviado").slice(0, 10));
+
+  const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+  $("lista-familias").innerHTML = dados.familias.length
+    ? dados.familias.map((f) => {
+      const deHoje = cs.find((c) => c.familia_id === f.id && c.semana === hoje);
+      return `<div class="familia"><div><div class="nome">${esc(f.nome)}</div>
+        <div class="meta">Recebe às ${esc(DIAS[f.dia_envio])}s · plano até ${dataBr(f.expira_em)}</div></div>
+        <button data-acao="gerar" data-familia="${f.id}" ${deHoje ? "disabled" : ""}>${deHoje ? "Já tem o de hoje" : "Gerar cardápio de hoje"}</button></div>`;
+    }).join("")
+    : '<p class="vazio">Nenhuma família ativa ainda.</p>';
+
+  clearTimeout(espera);
+  if (cs.some((c) => c.status === "gerando")) espera = setTimeout(carregar, 8000);
+}
+
+function cartaoCardapio(c) {
+  const f = c.familias ?? {};
+  const fone = (f.whatsapp ?? "").replace(/\D/g, "");
+  const gerando = c.status === "gerando";
+  const podeAprovar = ["aguardando_revisao", "erro"].includes(c.status);
+  const podeEnviar = ["aguardando_revisao", "aprovado", "erro"].includes(c.status);
+  return `<div class="cartao" data-id="${c.id}">
+    <div class="cab"><div><span class="nome">${esc(f.nome)}</span> <span class="meta">${esc(f.whatsapp)} · semana de ${dataBr(c.semana)}</span></div>
+      <span class="selo s-${c.status}">${esc(NOME_STATUS[c.status] ?? c.status)}</span></div>
+    ${gerando ? '<p class="meta">A IA está montando o cardápio. Leva 1 ou 2 minutos; a página atualiza sozinha.</p>' : ""}
+    ${c.erro ? `<p class="aviso erro">${esc(c.erro)}</p>` : ""}
+    ${c.observacoes ? `<p class="aviso"><b>Para conferir:</b> ${esc(c.observacoes)}</p>` : ""}
+    ${c.mensagem && !gerando ? `<textarea aria-label="Mensagem para ${esc(f.nome)}">${esc(c.mensagem)}</textarea>
+    <div class="botoes">
+      ${podeAprovar ? '<button class="principal" data-acao="aprovar">Aprovar</button>' : ""}
+      <button data-acao="copiar">Copiar mensagem</button>
+      <a class="botao" target="_blank" rel="noopener" href="https://wa.me/${fone}?text=${encodeURIComponent(c.mensagem)}">Abrir no WhatsApp</a>
+      ${podeEnviar ? '<button data-acao="enviado">Marquei como enviado</button>' : ""}
+      <button data-acao="editar">Salvar texto</button>
+      <button data-acao="regerar">Gerar de novo</button>
+    </div>` : ""}
+    ${!c.mensagem && !gerando ? '<div class="botoes"><button data-acao="regerar">Tentar de novo</button></div>' : ""}
+  </div>`;
+}
+
+document.addEventListener("click", async (ev) => {
+  const botao = ev.target.closest("button[data-acao]");
+  if (!botao) return;
+  const cartao = botao.closest("[data-id]");
+  const id = cartao?.dataset.id;
+  const texto = cartao?.querySelector("textarea")?.value;
+  const acao = botao.dataset.acao;
+  botao.disabled = true;
+  try {
+    if (acao === "copiar") {
+      await navigator.clipboard.writeText(texto);
+      aviso("Mensagem copiada");
+    } else if (acao === "gerar") {
+      await chamar("gerar", { familia_id: botao.dataset.familia });
+      aviso("Gerando o cardápio…");
+    } else if (acao === "regerar") {
+      if (!confirm("Gerar um cardápio novo no lugar deste?")) return;
+      await chamar("regerar", { id });
+      aviso("Gerando de novo…");
+    } else if (acao === "editar") {
+      await chamar("editar", { id, mensagem: texto });
+      aviso("Texto salvo");
+    } else {
+      if (acao === "enviado" && texto !== dados.cardapios.find((c) => c.id === id)?.mensagem) {
+        await chamar("editar", { id, mensagem: texto });
+      }
+      await chamar(acao, { id });
+      aviso(acao === "aprovar" ? "Aprovado" : "Marcado como enviado");
+    }
+    if (acao !== "copiar") await carregar();
+  } catch (e) {
+    aviso(e.message);
+  } finally {
+    botao.disabled = false;
+  }
+});
+
+$("form-login").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const { error } = await supabase.auth.signInWithPassword({ email: $("email").value.trim(), password: $("senha").value });
+  if (error) return aviso("E-mail ou senha incorretos");
+  $("senha").value = "";
+  carregar();
+});
+$("sair").addEventListener("click", async () => { await supabase.auth.signOut(); mostrarLogin(); });
+$("atualizar").addEventListener("click", carregar);
+$("modo-revisao").addEventListener("change", async (ev) => {
+  try {
+    await chamar("modo_revisao", { valor: ev.target.checked });
+    aviso(ev.target.checked ? "Modo revisão ligado" : "Modo revisão desligado: cardápios novos já saem aprovados");
+  } catch (e) { aviso(e.message); ev.target.checked = !ev.target.checked; }
+});
+
+const { data: { session } } = await supabase.auth.getSession();
+if (session) carregar(); else mostrarLogin();
+</script>
+</body>
+</html>
