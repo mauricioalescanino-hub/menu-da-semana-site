@@ -24,6 +24,14 @@ h2{font-size:26px;margin:36px 0 12px}
 .s-erro{background:#FBD5CF;color:#8A1F10}
 .s-aprovado{background:#D7EED9;color:#1D5B26}
 .s-enviado{background:#E3E8F5;color:#2E3E6B}
+.s-aviso_enviado{background:#DDEFF0;color:#1F5257}
+.conversa{padding:14px 0;border-top:1px solid #F2E3C2}
+.conversa:first-child{border-top:0}
+.bolha{margin:6px 0;padding:8px 12px;border-radius:14px;max-width:85%;white-space:pre-wrap;font-size:15px}
+.entrada{background:#FFF4D6}
+.saida{background:#E8F3E9;margin-left:auto}
+.resposta{display:flex;gap:8px;margin-top:8px}
+.resposta input{flex:1}
 .aviso{margin:12px 0 0}
 .erro{background:#FBD5CF;color:#8A1F10;white-space:pre-wrap}
 textarea{width:100%;box-sizing:border-box;min-height:260px;margin-top:12px;padding:14px;border:2px solid #F2E3C2;border-radius:14px;background:#FFF9EC;font:15px/1.5 Nunito,system-ui,sans-serif;color:#2B1D16}
@@ -67,12 +75,19 @@ input{font:16px Nunito,system-ui,sans-serif;padding:12px 14px;border:2px solid #
     </div>
     <h2>Para revisar</h2>
     <div id="lista-revisar"></div>
-    <h2>Aprovados: enviar pelo WhatsApp</h2>
+    <h2>Aprovados</h2>
     <div id="lista-aprovados"></div>
+    <h2>Esperando a família abrir</h2>
+    <p class="meta">O aviso com o botão "Ver cardápio" foi enviado. O cardápio completo vai sozinho quando a família tocar no botão ou responder.</p>
+    <div id="lista-avisos"></div>
+    <h2>Conversas no WhatsApp</h2>
+    <div class="cartao" id="lista-conversas"></div>
     <h2>Famílias ativas</h2>
     <div class="cartao" id="lista-familias"></div>
     <h2>Enviados</h2>
     <div id="lista-enviados"></div>
+    <h2>Modelos do WhatsApp</h2>
+    <div class="cartao" id="lista-modelos"></div>
   </section>
 </main>
 <div id="msg" role="status"></div>
@@ -139,6 +154,14 @@ async function carregar() {
   const cs = dados.cardapios;
   $("lista-revisar").innerHTML = grupo(cs.filter((c) => ["gerando", "aguardando_revisao", "erro"].includes(c.status)));
   $("lista-aprovados").innerHTML = grupo(cs.filter((c) => c.status === "aprovado"));
+  $("lista-avisos").innerHTML = grupo(cs.filter((c) => c.status === "aviso_enviado"));
+  $("lista-conversas").innerHTML = conversas(dados.conversas);
+  $("lista-modelos").innerHTML = !dados.whatsapp
+    ? '<p class="vazio">O WhatsApp ainda não está configurado.</p>'
+    : (dados.modelos.length
+      ? dados.modelos.map((m) => `<div class="familia"><span class="nome">${esc(m.nome)}</span><span class="meta">${esc(NOME_MODELO[m.status] ?? m.status)}</span></div>`).join("")
+      : '<p class="vazio">Nenhum modelo enviado ainda.</p>') +
+      '<div class="botoes"><button data-acao="criar_modelos">Enviar modelos para aprovação</button></div>';
   $("lista-enviados").innerHTML = grupo(cs.filter((c) => c.status === "enviado").slice(0, 10));
 
   const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
@@ -155,6 +178,28 @@ async function carregar() {
   if (cs.some((c) => c.status === "gerando")) espera = setTimeout(carregar, 8000);
 }
 
+const NOME_MODELO = { APPROVED: "Aprovado ✅", PENDING: "Em análise na Meta", REJECTED: "Recusado ❌", PAUSED: "Pausado", DISABLED: "Desativado" };
+
+function conversas(lista) {
+  if (!lista.length) return '<p class="vazio">Nenhuma mensagem ainda.</p>';
+  const porFamilia = new Map();
+  for (const m of [...lista].reverse()) {
+    const chave = m.familia_id ?? "desconhecido";
+    if (!porFamilia.has(chave)) porFamilia.set(chave, []);
+    porFamilia.get(chave).push(m);
+  }
+  return [...porFamilia.entries()].reverse().map(([id, msgs]) => {
+    const nome = msgs.find((m) => m.familias)?.familias?.nome ?? "Número fora da base";
+    const ultimas = msgs.slice(-6);
+    const ultimaEntrada = [...msgs].reverse().find((m) => m.direcao === "entrada");
+    const aberta = ultimaEntrada && Date.now() - new Date(ultimaEntrada.criado_em) < 24 * 3600e3;
+    return `<div class="conversa" data-familia="${id}"><div class="nome">${esc(nome)}</div>
+      ${ultimas.map((m) => `<div class="bolha ${m.direcao}">${esc(m.texto)}<div class="meta">${new Date(m.criado_em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</div></div>`).join("")}
+      ${id !== "desconhecido" && aberta ? `<div class="resposta"><input placeholder="Responder pelo WhatsApp" aria-label="Resposta para ${esc(nome)}"><button data-acao="responder">Enviar</button></div>` : ""}
+    </div>`;
+  }).join("");
+}
+
 function cartaoCardapio(c) {
   const f = c.familias ?? {};
   const fone = (f.whatsapp ?? "").replace(/\D/g, "");
@@ -169,7 +214,8 @@ function cartaoCardapio(c) {
     ${c.observacoes ? `<p class="aviso"><b>Para conferir:</b> ${esc(c.observacoes)}</p>` : ""}
     ${c.mensagem && !gerando ? `<textarea aria-label="Mensagem para ${esc(f.nome)}">${esc(c.mensagem)}</textarea>
     <div class="botoes">
-      ${podeAprovar ? '<button class="principal" data-acao="aprovar">Aprovar</button>' : ""}
+      ${podeEnviar && dados.whatsapp ? '<button class="principal" data-acao="enviar">Aprovar e enviar</button>' : ""}
+      ${podeAprovar && !dados.whatsapp ? '<button class="principal" data-acao="aprovar">Aprovar</button>' : ""}
       <button data-acao="copiar">Copiar mensagem</button>
       <a class="botao" target="_blank" rel="noopener" href="https://wa.me/${fone}?text=${encodeURIComponent(c.mensagem)}">Abrir no WhatsApp</a>
       ${podeEnviar ? '<button data-acao="enviado">Marquei como enviado</button>' : ""}
@@ -199,6 +245,18 @@ document.addEventListener("click", async (ev) => {
       if (!confirm("Gerar um cardápio novo no lugar deste?")) return;
       await chamar("regerar", { id });
       aviso("Gerando de novo…");
+    } else if (acao === "enviar") {
+      if (texto !== dados.cardapios.find((c) => c.id === id)?.mensagem) await chamar("editar", { id, mensagem: texto });
+      const r = await chamar("enviar", { id });
+      aviso(r.resultado === "enviado" ? "Cardápio enviado" : "Aviso enviado. O cardápio vai quando a família tocar no botão");
+    } else if (acao === "responder") {
+      const campo = botao.closest(".conversa").querySelector("input");
+      await chamar("responder", { familia_id: botao.closest(".conversa").dataset.familia, texto: campo.value });
+      campo.value = "";
+      aviso("Resposta enviada");
+    } else if (acao === "criar_modelos") {
+      const r = await chamar("criar_modelos");
+      aviso(r.criados.length ? `Enviados para aprovação: ${r.criados.join(", ")}` : "Todos os modelos já foram enviados");
     } else if (acao === "editar") {
       await chamar("editar", { id, mensagem: texto });
       aviso("Texto salvo");
